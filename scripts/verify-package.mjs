@@ -12,7 +12,16 @@ try {
     ['pack', '--json', '--ignore-scripts', '--pack-destination', temporaryRoot],
     { cwd: root, encoding: 'utf8' },
   );
-  const [{ filename, files }] = JSON.parse(packOutput);
+  const parsedPack = JSON.parse(packOutput);
+  const packEntry = Array.isArray(parsedPack)
+    ? parsedPack[0]
+    : parsedPack && typeof parsedPack.filename === 'string'
+      ? parsedPack
+      : (parsedPack?.['@itharbors/magnet'] ?? Object.values(parsedPack ?? {})[0]);
+  if (!packEntry || typeof packEntry.filename !== 'string' || !Array.isArray(packEntry.files)) {
+    throw new Error('Unexpected npm pack --json output');
+  }
+  const { filename, files } = packEntry;
   const paths = files.map((entry) => entry.path).sort();
   const required = [
     'CHANGELOG.md',
