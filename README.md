@@ -11,8 +11,8 @@ plugin-owned storage, and exposes typed contracts for session and application ho
 
 ## Status
 
-Magnet is an early standalone package. The public API is usable, but compatibility is not promised
-before `1.0.0`.
+Magnet `1.0.0` is a standalone ESM package. Public runtime contracts, plugin authoring helpers,
+and package subpaths follow Semantic Versioning.
 
 ## Requirements
 
@@ -21,8 +21,11 @@ before `1.0.0`.
 
 ## Install
 
-The package is not published to npm yet. Until the first registry release is cut, build and consume
-it from a local checkout or tarball (`npm pack`):
+```sh
+npm install @itharbors/magnet
+```
+
+For local development or consuming from a checkout:
 
 ```sh
 git clone https://github.com/itharbors/magnet.git
@@ -31,27 +34,24 @@ npm ci
 npm run build
 ```
 
-After a registry release becomes available:
-
-```sh
-npm install @itharbors/magnet
-```
-
 ## Plugin package contract
 
 A plugin is an ESM npm package whose `main` points to built JavaScript under `dist` and whose
-`"ce-editor"` field declares its runtime contract (the `"ce-editor"` manifest key and
-`editor.plugin.define` global bridge are retained for backward compatibility with existing Harbors
-plugins):
+`"magnet"` field declares its runtime contract (the legacy `"ce-editor"` manifest key and
+`editor.plugin.define` global bridge remain supported for backward compatibility with existing
+Harbors plugins):
 
 ```json
 {
+  "$schema": "node_modules/@itharbors/magnet/schema.json",
   "name": "@example/hello-plugin",
   "version": "1.0.0",
   "type": "module",
   "main": "./main/dist/index.js",
-  "ce-editor": {
+  "magnet": {
     "schemaVersion": 1,
+    "activationEvents": ["onStartup"],
+    "pluginDependencies": {},
     "capabilities": [],
     "contribute": {
       "message": {
@@ -64,17 +64,23 @@ plugins):
 }
 ```
 
-The entry module must define itself exactly once through the definition bridge:
+Modern `"magnet"` plugins export their definition as the default ESM export using the lightweight
+`@itharbors/magnet/plugin` entry (lock-free and concurrent across sessions):
 
-```js
-editor.plugin.define({
+```ts
+import { defineSessionPlugin } from '@itharbors/magnet/plugin';
+
+export default defineSessionPlugin({
   lifecycle: {
     load(runtime) {
-      console.log(`Loaded with data at ${runtime.paths.data}`);
+      runtime.message.registerRequest('', 'hello', (name) => `Hello ${String(name)}`);
+      runtime.onDispose(() => {
+        // Automatic LIFO teardown alongside host registrations
+      });
     },
   },
   methods: {
-    greet(name) {
+    greet(name: string) {
       return `Hello ${name}`;
     },
   },
@@ -103,8 +109,10 @@ await plugins.load('/absolute/path/to/plugin', {
 });
 ```
 
-The root export contains the runtime, lifecycle, storage, credentials, and host contracts. Manifest
-parsing is also available from the narrow `@itharbors/magnet/manifest` export.
+The root `@itharbors/magnet` export provides the host runtime, DAG and lazy activation orchestrator,
+storage, credentials, and typed host contracts. Dedicated subpaths are also exported for plugin
+authors (`@itharbors/magnet/plugin`), pure manifest validation (`@itharbors/magnet/manifest`), and
+static JSON Schema validation (`@itharbors/magnet/schema.json`).
 
 ## Security boundaries
 
@@ -112,11 +120,25 @@ parsing is also available from the narrow `@itharbors/magnet/manifest` export.
   artifacts.
 - Plugin storage uses owner hashes, private directory permissions where supported, and fail-closed
   checks against symlink and path-replacement attacks.
-- Credential facades are capability-gated and revoked before plugin teardown.
-- Loading plugin code executes third-party JavaScript in the host process. Magnet does not provide a
-  sandbox; hosts must install and load only trusted plugins or isolate them in a separate process.
+- Credential facades are capability-gated and revoked before plugin teardown; host registrations are
+  tracked in a dual-binding ledger with three-state runtime revocation fencing.
+- Magnet supports three configurable execution modes (`'in-process' | 'worker' | 'process'`). The
+  default `'in-process'` mode runs directly in the host process for trusted built-ins; hosts loading
+  external or untrusted plugins should configure `'worker'` or `'process'` isolation (`'process'`
+  enforces sanitized environment variables, `SIGKILL` timeout termination, and Node.js `--permission`
+  filesystem/capability sandboxing).
 
 Report vulnerabilities according to [SECURITY.md](SECURITY.md).
+
+## Design documentation
+
+The [`docs/`](./docs/README.md) directory is the **single source of truth** for Magnet's architecture, normative specifications, architectural decision records (ADRs), and roadmap:
+
+- [Architecture Overview](./docs/architecture.md)
+- [Manifest & Package Contract Specification](./docs/specs/manifest-contract.md)
+- [Lifecycle & Host Runtime Specification](./docs/specs/lifecycle-and-runtime.md)
+- [Security, Storage Isolation & Credential Specification](./docs/specs/security-and-storage.md)
+- [Architecture Decisions (ADR)](./docs/adr/README.md) & [Roadmap](./docs/roadmap.md)
 
 ## Development
 

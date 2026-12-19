@@ -274,8 +274,8 @@ describe('PluginModule lifecycle', () => {
     await module.unload(subject);
 
     expect((globalThis as unknown as Record<string, string[]>)[eventsKey]).toEqual([
-      'attach:@example/subject',
       'subject-attach:@example/observer',
+      'attach:@example/subject',
       'detach:@example/subject',
     ]);
     Reflect.deleteProperty(globalThis, eventsKey);

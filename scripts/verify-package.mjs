@@ -19,9 +19,13 @@ try {
     'README.md',
     'dist/index.d.ts',
     'dist/index.js',
+    'dist/isolated-host.js',
     'dist/manifest.d.ts',
     'dist/manifest.js',
+    'dist/plugin-api.d.ts',
+    'dist/plugin-api.js',
     'package.json',
+    'schema/plugin-manifest.schema.json',
   ];
   for (const expected of required) {
     if (!paths.includes(expected)) throw new Error(`Packed artifact is missing ${expected}`);
@@ -47,10 +51,18 @@ try {
       '--input-type=module',
       '--eval',
       `
+        import { readFileSync } from 'node:fs';
+        import { createRequire } from 'node:module';
         import { PluginModule, createPluginPaths } from '@itharbors/magnet';
+        import { definePlugin, defineSessionPlugin, defineApplicationPlugin } from '@itharbors/magnet/plugin';
         import { parsePluginPackageManifest } from '@itharbors/magnet/manifest';
         if (typeof PluginModule !== 'function' || typeof createPluginPaths !== 'function') process.exit(1);
+        if (typeof definePlugin !== 'function' || typeof defineSessionPlugin !== 'function' || typeof defineApplicationPlugin !== 'function') process.exit(1);
         if (typeof parsePluginPackageManifest !== 'function') process.exit(1);
+        const require = createRequire(import.meta.url);
+        const schemaPath = require.resolve('@itharbors/magnet/schema.json');
+        const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
+        if (!schema.$defs?.magnetManifest) process.exit(1);
       `,
     ],
     { cwd: consumer, stdio: 'pipe' },

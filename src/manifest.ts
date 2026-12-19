@@ -2,8 +2,16 @@ import semver from 'semver';
 
 export const PLUGIN_PACKAGE_SCHEMA_VERSION = 1 as const;
 export const PLUGIN_CAPABILITIES = ['credentials'] as const;
+export const DEFAULT_PLUGIN_MANIFEST_KEYS = Object.freeze(['magnet', 'ce-editor'] as const);
+export const DEFAULT_LEGACY_PLUGIN_MANIFEST_KEYS = Object.freeze(['ce-editor'] as const);
 
 export type PluginCapability = (typeof PLUGIN_CAPABILITIES)[number];
+export type PluginDefinitionFormat = 'esm' | 'legacy-bridge';
+
+export interface ParsePluginManifestOptions {
+  readonly manifestKeys?: readonly string[];
+  readonly legacyManifestKeys?: readonly string[];
+}
 
 export interface PluginPanelManifest {
   readonly entry: string;
@@ -27,9 +35,13 @@ export interface PluginContributionManifest {
 
 export interface PluginPackageManifest {
   readonly schemaVersion: 1;
+  readonly manifestKey: string;
+  readonly definitionFormat: PluginDefinitionFormat;
   readonly name: string;
   readonly version: string;
   readonly main: string;
+  readonly activationEvents: readonly string[];
+  readonly pluginDependencies: Readonly<Record<string, string>>;
   readonly capabilities: readonly PluginCapability[];
   readonly assets: Readonly<{ public: readonly string[] }>;
   readonly contribute: PluginContributionManifest;
@@ -38,6 +50,7 @@ export interface PluginPackageManifest {
 type UnknownRecord = Record<string, unknown>;
 
 const PACKAGE_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
+const RESERVED_PACKAGE_JSON_KEYS = new Set(['name', 'version', 'main', 'type']);
 
 function record(value: unknown, context: string): UnknownRecord {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -78,7 +91,7 @@ function portableRelativePath(value: unknown, context: string): string {
   return parsed;
 }
 
-function isDistJavaScriptEntry(value: string): boolean {
+export function isDistJavaScriptEntry(value: string): boolean {
   const normalized = value.startsWith('./') ? value.slice(2) : value;
   const parts = normalized.split('/');
   const distIndex = parts.indexOf('dist');
@@ -87,12 +100,116 @@ function isDistJavaScriptEntry(value: string): boolean {
   return filename.endsWith('.js') || filename.endsWith('.mjs') || filename.endsWith('.cjs');
 }
 
+export function isDistPanelEntry(value: string): boolean {
+  const normalized = value.startsWith('./') ? value.slice(2) : value;
+  const parts = normalized.split('/');
+  const distIndex = parts.indexOf('dist');
+  if (distIndex < 0 || distIndex === parts.length - 1) return false;
+  return parts.at(-1) === 'index.html';
+}
+
 function stringArray(value: unknown, context: string): string[] {
   if (!Array.isArray(value)) throw new Error(`${context} must be an array`);
   const result = value.map((item, index) => nonEmptyString(item, `${context}[${index}]`));
   if (new Set(result).size !== result.length)
     throw new Error(`${context} contains duplicate values`);
   return result;
+}
+
+export function validateManifestKeyConfig(options?: ParsePluginManifestOptions): {
+  readonly manifestKeys: readonly string[];
+  readonly legacyManifestKeys: readonly string[];
+} {
+  const rawManifestKeys = options?.manifestKeys ?? DEFAULT_PLUGIN_MANIFEST_KEYS;
+  if (!Array.isArray(rawManifestKeys) || rawManifestKeys.length === 0) {
+    throw new Error('manifestKeys must be a non-empty array of strings');
+  }
+  const manifestKeys = rawManifestKeys.map((item, index) =>
+    nonEmptyString(item, `manifestKeys[${index}]`),
+  );
+  if (new Set(manifestKeys).size !== manifestKeys.length) {
+    throw new Error('manifestKeys contains duplicate keys');
+  }
+  for (const key of manifestKeys) {
+    if (RESERVED_PACKAGE_JSON_KEYS.has(key)) {
+      throw new Error(`manifestKeys cannot use reserved package.json field "${key}"`);
+    }
+  }
+
+  const rawLegacyKeys = options?.legacyManifestKeys ?? DEFAULT_LEGACY_PLUGIN_MANIFEST_KEYS;
+  if (!Array.isArray(rawLegacyKeys)) {
+    throw new Error('legacyManifestKeys must be an array of strings');
+  }
+  const legacyManifestKeys = rawLegacyKeys.map((item, index) =>
+    nonEmptyString(item, `legacyManifestKeys[${index}]`),
+  );
+  if (new Set(legacyManifestKeys).size !== legacyManifestKeys.length) {
+    throw new Error('legacyManifestKeys contains duplicate keys');
+  }
+  for (const key of legacyManifestKeys) {
+    if (RESERVED_PACKAGE_JSON_KEYS.has(key)) {
+      throw new Error(`legacyManifestKeys cannot use reserved package.json field "${key}"`);
+    }
+  }
+
+  return {
+    manifestKeys: Object.freeze([...manifestKeys]),
+    legacyManifestKeys: Object.freeze([...legacyManifestKeys]),
+  };
+}
+
+function isValidActivationEvent(event: string): boolean {
+  if (event === 'onStartup') return true;
+  if (event.startsWith('onEvent:')) {
+    const payload = event.slice('onEvent:'.length);
+    return payload.length > 0 && !/\s/u.test(payload);
+  }
+  for (const prefix of ['onMessage:', 'onBroadcast:', 'onPanel:'] as const) {
+    if (event.startsWith(prefix)) {
+      const payload = event.slice(prefix.length);
+      return payload.trim().length > 0;
+    }
+  }
+  return false;
+}
+
+function parseActivationEvents(value: unknown, context: string): readonly string[] {
+  if (value === undefined) {
+    return Object.freeze([]);
+  }
+  const events = stringArray(value, context);
+  for (const event of events) {
+    if (!isValidActivationEvent(event)) {
+      throw new Error(`${context} contains unsupported activation event "${event}"`);
+    }
+  }
+  return Object.freeze(events);
+}
+
+function parsePluginDependencies(
+  value: unknown,
+  pluginName: string,
+  context: string,
+): Readonly<Record<string, string>> {
+  if (value === undefined) {
+    return Object.freeze({});
+  }
+  const input = record(value, context);
+  const entries: [string, string][] = [];
+  for (const [depName, rawRange] of Object.entries(input)) {
+    if (!PACKAGE_NAME_PATTERN.test(depName)) {
+      throw new Error(`${context} dependency name "${depName}" is invalid`);
+    }
+    if (depName === pluginName) {
+      throw new Error(`Plugin ${pluginName} cannot declare a pluginDependency on itself`);
+    }
+    const range = nonEmptyString(rawRange, `${context}["${depName}"]`);
+    if (semver.validRange(range) === null) {
+      throw new Error(`${context}["${depName}"] must be a valid SemVer range`);
+    }
+    entries.push([depName, range]);
+  }
+  return Object.freeze(Object.fromEntries(entries));
 }
 
 function parseMessageRoutes(value: unknown, context: string): Record<string, readonly string[]> {
@@ -117,6 +234,10 @@ function parsePanel(value: unknown, context: string): PluginPanelManifest {
     ['entry', 'title', 'titleKey', 'width', 'height', 'minWidth', 'minHeight', 'multiInstance'],
     context,
   );
+  const entry = portableRelativePath(input.entry, `${context}.entry`);
+  if (!isDistPanelEntry(entry)) {
+    throw new Error(`${context} entry must point to a dist index.html file`);
+  }
   const optionalString = (key: 'title' | 'titleKey') =>
     input[key] === undefined ? undefined : nonEmptyString(input[key], `${context}.${key}`);
   const optionalNumber = (key: 'width' | 'height' | 'minWidth' | 'minHeight') =>
@@ -131,7 +252,7 @@ function parsePanel(value: unknown, context: string): PluginPanelManifest {
   const minWidth = optionalNumber('minWidth');
   const minHeight = optionalNumber('minHeight');
   return Object.freeze({
-    entry: portableRelativePath(input.entry, `${context}.entry`),
+    entry,
     ...(title === undefined ? {} : { title }),
     ...(titleKey === undefined ? {} : { titleKey }),
     ...(width === undefined ? {} : { width }),
@@ -153,7 +274,13 @@ function cloneJsonArray(value: unknown, context: string): readonly unknown[] {
   }
 }
 
-export function parsePluginPackageManifest(value: unknown): PluginPackageManifest {
+export function parsePluginPackageManifest(
+  value: unknown,
+  options?: ParsePluginManifestOptions,
+): PluginPackageManifest {
+  const { manifestKeys, legacyManifestKeys } = validateManifestKeyConfig(options);
+  const legacyKeySet = new Set(legacyManifestKeys);
+
   const pkg = record(value, 'Plugin package manifest');
   const name = nonEmptyString(pkg.name, 'Plugin package name');
   if (!PACKAGE_NAME_PATTERN.test(name)) throw new Error('Plugin package name is invalid');
@@ -165,23 +292,58 @@ export function parsePluginPackageManifest(value: unknown): PluginPackageManifes
     throw new Error(`Plugin ${name} main must point to a dist JavaScript entry`);
   }
 
-  const ceEditor = record(pkg['ce-editor'], `Plugin ${name} ce-editor`);
-  exactKeys(
-    ceEditor,
-    ['schemaVersion', 'capabilities', 'assets', 'contribute'],
-    `Plugin ${name} ce-editor`,
+  const matchedKeys = manifestKeys.filter(
+    (key) => Object.prototype.hasOwnProperty.call(pkg, key) && pkg[key] !== undefined,
   );
-  const schemaVersion = ceEditor.schemaVersion ?? PLUGIN_PACKAGE_SCHEMA_VERSION;
-  if (schemaVersion !== PLUGIN_PACKAGE_SCHEMA_VERSION) {
+  if (matchedKeys.length === 0) {
     throw new Error(
-      `Plugin ${name} has unsupported ce-editor.schemaVersion ${String(schemaVersion)}`,
+      `Plugin ${name} must declare a manifest object under one of: ${manifestKeys.join(', ')}`,
+    );
+  }
+  if (matchedKeys.length > 1) {
+    throw new Error(
+      `Plugin ${name} cannot declare multiple manifest keys (${matchedKeys.join(', ')})`,
     );
   }
 
+  const manifestKey = matchedKeys[0]!;
+  const definitionFormat: PluginDefinitionFormat = legacyKeySet.has(manifestKey)
+    ? 'legacy-bridge'
+    : 'esm';
+  const manifestSection = record(pkg[manifestKey], `Plugin ${name} ${manifestKey}`);
+  exactKeys(
+    manifestSection,
+    [
+      'schemaVersion',
+      'activationEvents',
+      'pluginDependencies',
+      'capabilities',
+      'assets',
+      'contribute',
+    ],
+    `Plugin ${name} ${manifestKey}`,
+  );
+  const schemaVersion = manifestSection.schemaVersion ?? PLUGIN_PACKAGE_SCHEMA_VERSION;
+  if (schemaVersion !== PLUGIN_PACKAGE_SCHEMA_VERSION) {
+    throw new Error(
+      `Plugin ${name} has unsupported ${manifestKey}.schemaVersion ${String(schemaVersion)}`,
+    );
+  }
+
+  const activationEvents = parseActivationEvents(
+    manifestSection.activationEvents,
+    `Plugin ${name} activationEvents`,
+  );
+  const pluginDependencies = parsePluginDependencies(
+    manifestSection.pluginDependencies,
+    name,
+    `Plugin ${name} pluginDependencies`,
+  );
+
   const rawCapabilities =
-    ceEditor.capabilities === undefined
+    manifestSection.capabilities === undefined
       ? []
-      : stringArray(ceEditor.capabilities, `Plugin ${name} capabilities`);
+      : stringArray(manifestSection.capabilities, `Plugin ${name} capabilities`);
   const capabilities = rawCapabilities.map((capability) => {
     if (!(PLUGIN_CAPABILITIES as readonly string[]).includes(capability)) {
       throw new Error(`Plugin ${name} capability ${capability} is unknown`);
@@ -190,7 +352,9 @@ export function parsePluginPackageManifest(value: unknown): PluginPackageManifes
   });
 
   const assetsInput =
-    ceEditor.assets === undefined ? {} : record(ceEditor.assets, `Plugin ${name} assets`);
+    manifestSection.assets === undefined
+      ? {}
+      : record(manifestSection.assets, `Plugin ${name} assets`);
   exactKeys(assetsInput, ['public'], `Plugin ${name} assets`);
   const publicAssets =
     assetsInput.public === undefined
@@ -200,9 +364,9 @@ export function parsePluginPackageManifest(value: unknown): PluginPackageManifes
         );
 
   const contributeInput =
-    ceEditor.contribute === undefined
+    manifestSection.contribute === undefined
       ? {}
-      : record(ceEditor.contribute, `Plugin ${name} contribute`);
+      : record(manifestSection.contribute, `Plugin ${name} contribute`);
   exactKeys(contributeInput, ['panel', 'menu', 'message'], `Plugin ${name} contribute`);
   const panelInput =
     contributeInput.panel === undefined
@@ -245,9 +409,13 @@ export function parsePluginPackageManifest(value: unknown): PluginPackageManifes
 
   return Object.freeze({
     schemaVersion: PLUGIN_PACKAGE_SCHEMA_VERSION,
+    manifestKey,
+    definitionFormat,
     name,
     version,
     main,
+    activationEvents,
+    pluginDependencies,
     capabilities: Object.freeze(capabilities),
     assets: Object.freeze({ public: Object.freeze(publicAssets) }),
     contribute: Object.freeze({

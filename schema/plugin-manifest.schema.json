@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/itharbors/magnet/schema/plugin-manifest.schema.json",
+  "title": "Magnet Plugin Package Manifest",
+  "description": "Static package.json contract for @itharbors/magnet plugins (Schema v1).",
+  "type": "object",
+  "required": ["name", "version", "main"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-((?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\\.(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\\+([0-9a-zA-Z-]+(?:\\.[0-9a-zA-Z-]+)*))?$"
+    },
+    "main": {
+      "$ref": "#/$defs/distJavaScriptEntryPath"
+    },
+    "magnet": {
+      "$ref": "#/$defs/magnetManifest"
+    },
+    "ce-editor": {
+      "$ref": "#/$defs/magnetManifest"
+    }
+  },
+  "anyOf": [{ "required": ["magnet"] }, { "required": ["ce-editor"] }],
+  "not": {
+    "required": ["magnet", "ce-editor"]
+  },
+  "$defs": {
+    "nonEmptyTrimmedString": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "portableRelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?![a-zA-Z]:)(?:\\./)?(?!\\.{1,2}(?:/|$))[^/\\\\]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\]+)*$"
+    },
+    "distJavaScriptEntryPath": {
+      "allOf": [
+        { "$ref": "#/$defs/portableRelativePath" },
+        {
+          "pattern": "^(?:\\./)?(?:[^/\\\\]+/)*dist/(?:[^/\\\\]+/)*[^/\\\\]+\\.(?:m?js|cjs)$"
+        }
+      ]
+    },
+    "distPanelEntryPath": {
+      "allOf": [
+        { "$ref": "#/$defs/portableRelativePath" },
+        {
+          "pattern": "^(?:\\./)?(?:[^/\\\\]+/)*dist/(?:[^/\\\\]+/)*index\\.html$"
+        }
+      ]
+    },
+    "messageRouteMap": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/nonEmptyTrimmedString"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/nonEmptyTrimmedString"
+        },
+        "uniqueItems": true
+      }
+    },
+    "panelContribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entry"],
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/distPanelEntryPath"
+        },
+        "title": {
+          "$ref": "#/$defs/nonEmptyTrimmedString"
+        },
+        "titleKey": {
+          "$ref": "#/$defs/nonEmptyTrimmedString"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0
+        },
+        "minWidth": {
+          "type": "number",
+          "minimum": 0
+        },
+        "minHeight": {
+          "type": "number",
+          "minimum": 0
+        },
+        "multiInstance": {
+          "type": "boolean"
+        }
+      }
+    },
+    "magnetManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "schemaVersion": {
+          "type": "integer",
+          "const": 1
+        },
+        "activationEvents": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^(?:onStartup|onEvent:\\S+|onMessage:.*\\S.*|onBroadcast:.*\\S.*|onPanel:.*\\S.*)$"
+          }
+        },
+        "pluginDependencies": {
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/nonEmptyTrimmedString"
+          }
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["credentials"]
+          },
+          "uniqueItems": true
+        },
+        "assets": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "public": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/portableRelativePath"
+              },
+              "uniqueItems": true
+            }
+          }
+        },
+        "contribute": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "panel": {
+              "type": "object",
+              "propertyNames": {
+                "$ref": "#/$defs/nonEmptyTrimmedString"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/panelContribution"
+              }
+            },
+            "menu": {
+              "type": "array"
+            },
+            "message": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "request": {
+                  "$ref": "#/$defs/messageRouteMap"
+                },
+                "broadcast": {
+                  "$ref": "#/$defs/messageRouteMap"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

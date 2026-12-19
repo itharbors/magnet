@@ -231,7 +231,13 @@ async function ensurePrivateDirectoryChain(
         const parentBefore = await parentIdentity.handle.stat();
         // Node has no mkdirat API (and Darwin cannot traverse directory FDs via /dev/fd).
         // Keep the parent handle open, detect replacement immediately, and never path-clean on failure.
-        await fileSystem.mkdir(current, { mode: 0o700 });
+        try {
+          await fileSystem.mkdir(current, { mode: 0o700 });
+        } catch (mkdirError) {
+          if ((mkdirError as NodeJS.ErrnoException).code !== 'EEXIST') {
+            throw mkdirError;
+          }
+        }
         const parentAfter = await parentIdentity.handle.stat();
         assertSameIdentity(parentBefore, parentAfter);
         await assertPathStillReferences(parent, parentIdentity, fileSystem, applicationRealPath);

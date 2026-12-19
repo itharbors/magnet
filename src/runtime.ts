@@ -1,16 +1,86 @@
 import type { PluginCredentialVault } from './credentials.js';
+import type {
+  PluginMethodRegistry as RootPluginMethodRegistry,
+  PluginServiceRegistry as RootPluginServiceRegistry,
+} from './index.js';
 import type { PluginPaths, PluginPathRoots } from './paths.js';
-import type { ContributeData, PluginDefinition, PluginInfo } from './types.js';
+import type {
+  PluginMethodRegistry as SubpathPluginMethodRegistry,
+  PluginServiceRegistry as SubpathPluginServiceRegistry,
+} from './plugin-api.js';
+import type {
+  ContributeData,
+  PluginContributionPolicy,
+  PluginDefinition,
+  PluginDisposeHandler,
+  PluginExecutionMode,
+  PluginInfo,
+  PluginMethodsMap,
+  PluginProcessSandboxOptions,
+  PluginWorkerLimits,
+} from './types.js';
+
+export interface ResolvedPluginServiceRegistry
+  extends RootPluginServiceRegistry, SubpathPluginServiceRegistry {}
+
+export interface ResolvedPluginMethodRegistry
+  extends RootPluginMethodRegistry, SubpathPluginMethodRegistry {}
+
+export type RegisteredPluginMethodName<P extends string> =
+  P extends keyof ResolvedPluginMethodRegistry
+    ? keyof ResolvedPluginMethodRegistry[P] & string
+    : string;
+
+export type RegisteredPluginMethodArgs<
+  P extends string,
+  M extends string,
+> = P extends keyof ResolvedPluginMethodRegistry
+  ? M extends keyof ResolvedPluginMethodRegistry[P]
+    ? ResolvedPluginMethodRegistry[P][M] extends (...args: infer A) => unknown
+      ? A
+      : unknown[]
+    : never
+  : unknown[];
+
+export type RegisteredPluginMethodReturn<
+  P extends string,
+  M extends string,
+> = P extends keyof ResolvedPluginMethodRegistry
+  ? M extends keyof ResolvedPluginMethodRegistry[P]
+    ? ResolvedPluginMethodRegistry[P][M] extends (...args: never[]) => infer R
+      ? R
+      : unknown
+    : never
+  : unknown;
 
 export type MessageLocation = 'server' | 'browser';
 export type PluginMethod = (...args: unknown[]) => unknown;
 
 export interface PluginRuntimePluginHost {
-  define(definition: PluginDefinition): void;
+  define(
+    definition: PluginDefinition<PluginRuntime | ApplicationPluginRuntime, PluginMethodsMap>,
+  ): void;
   getInfo(name: string): PluginInfo | undefined;
   listLoaded(): string[];
   listRegistered(): string[];
   callPlugin(name: string, method: string, ...args: unknown[]): unknown;
+  callPluginAsync?(name: string, method: string, ...args: unknown[]): Promise<unknown>;
+}
+
+export interface PluginRuntimePluginFacade extends Omit<
+  PluginRuntimePluginHost,
+  'callPlugin' | 'callPluginAsync'
+> {
+  callPlugin<P extends string, M extends RegisteredPluginMethodName<P>>(
+    name: P,
+    method: M,
+    ...args: RegisteredPluginMethodArgs<P, M>
+  ): RegisteredPluginMethodReturn<P, M>;
+  callPluginAsync<P extends string, M extends RegisteredPluginMethodName<P>>(
+    name: P,
+    method: M,
+    ...args: RegisteredPluginMethodArgs<P, M>
+  ): Promise<Awaited<RegisteredPluginMethodReturn<P, M>>>;
 }
 
 export interface PluginRuntimeMessageHost {
@@ -31,24 +101,40 @@ export interface PluginRuntimeMessageHost {
   unregisterRequest(plugin: string, name: string): void;
   unregisterBroadcast(plugin: string, topic: string): void;
   request(plugin: string, name: string, ...args: unknown[]): Promise<unknown>;
-  broadcast(topic: string, ...args: unknown[]): void;
+  broadcast(topic: string, ...args: unknown[]): void | Promise<void>;
 }
 
 export interface PluginRuntimeMenuHost {
   attach(pluginName: string, contribute: ContributeData): void;
   detach(pluginName: string): void;
-  setDefaults(items: any[]): void;
+  setDefaults(items: readonly unknown[]): void;
   clearDefaults(): void;
   reset(): void;
-  getState(): any;
+  getState(): unknown;
+}
+
+export interface PluginPanelConstraints {
+  readonly title?: string;
+  readonly titleKey?: string;
+  readonly width?: number;
+  readonly height?: number;
+  readonly minWidth?: number;
+  readonly minHeight?: number;
+  readonly multiInstance?: boolean;
+  readonly [key: string]: unknown;
 }
 
 export interface PluginRuntimePanelHost {
-  register(name: string, modulePath: string, constraints?: any, owner?: string): void;
+  register(
+    name: string,
+    modulePath: string,
+    constraints?: PluginPanelConstraints,
+    owner?: string,
+  ): void;
   unregister(name: string): void;
-  getInfo(name: string): any;
-  getRegistration(name: string): any;
-  list(): any[];
+  getInfo(name: string): unknown;
+  getRegistration(name: string): unknown;
+  list(): unknown[];
 }
 
 export interface PluginRuntimeHost {
@@ -62,9 +148,11 @@ export interface PluginRuntimeHost {
   message: PluginRuntimeMessageHost;
 }
 
-export interface PluginRuntime extends PluginRuntimeHost {
+export interface PluginRuntime extends Omit<PluginRuntimeHost, 'plugin'> {
   readonly paths: PluginPaths;
   readonly credentials?: PluginCredentialVault;
+  onDispose(cleanup: PluginDisposeHandler): () => void;
+  plugin: PluginRuntimePluginFacade;
 }
 
 export type ApplicationHostMode = 'desktop' | 'web';
@@ -104,16 +192,27 @@ export interface NotificationHostCapability {
   remove(id: string): Promise<void>;
 }
 
+export interface ApplicationPluginServiceFacade {
+  register<K extends string>(
+    name: K,
+    value: K extends keyof ResolvedPluginServiceRegistry
+      ? ResolvedPluginServiceRegistry[K]
+      : unknown,
+  ): void;
+  unregister(name: string): void;
+  get<K extends keyof ResolvedPluginServiceRegistry & string>(
+    name: K,
+  ): ResolvedPluginServiceRegistry[K] | undefined;
+  get<T = unknown>(name: string): T | undefined;
+}
+
 export interface ApplicationPluginRuntime {
   readonly paths: PluginPaths;
-  plugin: PluginRuntimePluginHost;
+  onDispose(cleanup: PluginDisposeHandler): () => void;
+  plugin: PluginRuntimePluginFacade;
   menu: Pick<PluginRuntimeMenuHost, 'attach' | 'detach' | 'getState'>;
   message: PluginRuntimeMessageHost;
-  service: {
-    register(name: string, value: unknown): void;
-    unregister(name: string): void;
-    get<T = unknown>(name: string): T | undefined;
-  };
+  service: ApplicationPluginServiceFacade;
   host: Readonly<{
     mode: ApplicationHostMode;
     readonly notifications: NotificationHostCapability;
@@ -143,9 +242,19 @@ export type PluginLoadOptions =
       host: PluginRuntimeHost;
       paths: PluginPathLoadConfiguration;
       credentials?: PluginCredentialVault;
+      timeoutMs?: number;
+      contributionPolicy?: PluginContributionPolicy;
+      executionMode?: PluginExecutionMode;
+      workerLimits?: PluginWorkerLimits;
+      processSandbox?: PluginProcessSandboxOptions;
     }
   | {
       scope: 'application';
       host: ApplicationPluginRuntimeHost;
       paths: PluginPathLoadConfiguration;
+      timeoutMs?: number;
+      contributionPolicy?: PluginContributionPolicy;
+      executionMode?: PluginExecutionMode;
+      workerLimits?: PluginWorkerLimits;
+      processSandbox?: PluginProcessSandboxOptions;
     };

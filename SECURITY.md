@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Magnet is pre-1.0. Security fixes are provided on the latest release only.
+Security fixes are provided for the latest `1.x` release line only.
 
 ## Reporting a vulnerability
 
@@ -12,7 +12,10 @@ suggested mitigation.
 
 ## Runtime trust model
 
-Magnet validates package structure and narrows host capabilities, but it does not sandbox plugin
-JavaScript. Loading a plugin grants code execution in the selected host process. Applications must
-establish plugin provenance and trust before calling `PluginModule.load`, or isolate plugin execution
-in a separate process with an application-specific protocol.
+Magnet provides three configurable execution tiers (`'in-process' | 'worker' | 'process'`):
+
+- **`'in-process'` (default)**: Executes plugin JavaScript directly inside the host Node.js process with zero serialization overhead. Suitable only for fully trusted built-in plugins.
+- **`'worker'`**: Runs the plugin inside an isolated `node:worker_threads` V8 isolate with sanitized environment variables, optional heap `workerLimits`, hard timeout termination (`worker.terminate()`), and complete ESM module cache release on unload.
+- **`'process'`**: Runs the plugin inside a dedicated `node:child_process` with sanitized environment variables, hard `SIGKILL` timeout termination, and the Node.js Permission Model (`--permission`) restricting `--allow-fs-read` to the plugin package and runtime directories and `--allow-fs-write` strictly to the plugin's isolated `data`, `cache`, and `temp` directories while denying child process, worker, native addon, and WASI capabilities by default.
+
+Hosts loading external or untrusted plugins must configure `'process'` isolation (e.g. `new PluginModule({ execution: { byKind: { external: 'process' } } })`) and establish package provenance before registration. See [`docs/specs/security-and-storage.md`](./docs/specs/security-and-storage.md) for the complete normative security specification.

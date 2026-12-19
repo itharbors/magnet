@@ -1,12 +1,13 @@
 {
   "name": "@itharbors/magnet",
-  "version": "0.0.1",
+  "version": "1.0.0",
   "description": "A host-agnostic plugin runtime for Harbors-compatible Node.js applications.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
+    "schema",
     "LICENSE",
     "NOTICE",
     "README.md",
@@ -17,10 +18,15 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./plugin": {
+      "types": "./dist/plugin-api.d.ts",
+      "import": "./dist/plugin-api.js"
+    },
     "./manifest": {
       "types": "./dist/manifest.d.ts",
       "import": "./dist/manifest.js"
-    }
+    },
+    "./schema.json": "./schema/plugin-manifest.schema.json"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
